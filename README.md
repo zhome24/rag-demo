@@ -86,6 +86,17 @@ $env:OPENAI_API_KEY = "sk-xxxx"
 
 IDEA → Run/Debug Configurations → Environment variables 里填 `OPENAI_API_KEY=sk-xxxx`。
 
+### 2.5 构建前端（首次运行必做）
+
+前端是独立工程，需要先构建产物再交给 Spring Boot 托管：
+
+```bash
+cd frontend
+npm install          # 首次需要
+npm run build        # 产物在 frontend/dist
+cp -r dist/* ../src/main/resources/static/
+```
+
 ### 3. 启动
 
 ```bash

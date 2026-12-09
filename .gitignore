@@ -6,3 +6,4 @@ bin/
 config.properties
 rag-verctor-store.json
 /.vscode/
+/src/main/resources/static/

@@ -4,10 +4,8 @@ import com.example.rag.demo.common.Result;
 import com.example.rag.demo.dto.ChatRequest;
 import com.example.rag.demo.service.ChatService;
 import jakarta.validation.Valid;
-import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -34,15 +32,5 @@ public class ChatController {
     @PostMapping("/api/chat")
     public Result<String> chat(@Valid @RequestBody ChatRequest request) {
         return Result.ok(chatService.chat(request.message()));
-    }
-
-    /**兼容旧接口：GET/chat?message=xxx（现在用的index.html在调它）
-     * 第二步改成Vue后可以删掉
-     * @Deprecated是“给人看”的标记，IDE会划线提醒别在新代码里用它
-     */
-    @Deprecated
-    @GetMapping("/chat")
-    public String legacyChat(@RequestParam String message){
-        return chatService.chat(message);
     }
 }

@@ -5,10 +5,8 @@ import jakarta.validation.constraints.Size;
 
 /**
  * 聊天请求体，对应 JSON：{"message": "住宿标准是多少"}
- * <p>
  * 用 record（Java 17）：编译器自动生成 构造器 / 访问器 message() / equals / hashCode / toString。
  * 比手写 20 行 getter/setter 清爽，而且天然不可变——到手之后谁都改不了。
- * <p>
  * 注意：注解写在"组件"上，Spring 校验时会作用到对应字段。
  */
 public record ChatRequest (
