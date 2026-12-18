@@ -15,6 +15,9 @@ public record ChatRequest (
         @NotBlank(message = "message不能为空")
         //@Size:限制长度，防止有人传10万字把模型上下文撑爆、也防止刷费用
         @Size(max = 2000, message = "message长度不能超过2000字")
-        String message
+        String message,
+
+        /**会话id:第一次提问传null，后端自动建成会话并返回id*/
+        Long conversationId
 ){
 }

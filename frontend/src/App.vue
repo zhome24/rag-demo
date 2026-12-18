@@ -1,95 +1,89 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, onMounted } from "vue";
 import ChatInput from "./components/ChatInput.vue";
 import MessageBubble from "./components/MessageBubble.vue";
-import { chat } from "./api/chat";
+import { chat, listConversations, listMessages } from "./api/chat";
 import type { ChatMessage } from "./types/chat";
+import type { ApiMessage } from "./api/chat";
 
-/** 生成唯一 id：优先用浏览器原生 API，降级用时间戳+随机数 */
-function nextId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
-/** 欢迎语：页面一打开就有内容，不是一片空白 */
-function welcomeMessage(): ChatMessage {
-  return {
-    id: nextId(),
-    role: "ai",
-    content:
-      "你好！我是公司知识库助手。你可以问我「住宿标准是多少」「报销流程是怎样的」这类问题。",
-    createdAt: Date.now(),
-  };
-}
-
-const messages = ref<ChatMessage[]>([welcomeMessage()]);
+const messages = ref<ChatMessage[]>([]);
 const loading = ref(false);
-
-/**
- * computed：由其他响应式数据"算出来"的值。
- * messages 变了，它自动重新计算，不用手动同步。
- */
+/**当前会话id;null表示还没建会话 */
+const conversationId = ref<number | null>(null);
 const isEmpty = computed(() => messages.value.length === 0);
-
-/** 消息列表容器的 DOM 引用（ref 加在元素上，拿到的就是该元素） */
 const listRef = ref<HTMLElement | null>(null);
-
-/** 滚到底部 */
 function scrollToBottom() {
-  // nextTick：等 Vue 把新消息渲染到 DOM 之后再滚动，
-  // 否则 scrollHeight 还是旧的，滚不到最新那条
   nextTick(() => {
     const el = listRef.value;
     if (el) el.scrollTop = el.scrollHeight;
   });
 }
 
-/** 发送消息（由子组件 emit('send') 触发） */
-async function handleSend(text: string) {
-  // 双保险：请求中忽略重复点击（按钮 disabled 之外再挡一层）
-  if (loading.value) return;
+/**后端消息->前端消息：id转字符串、时间字符串转时间戳 */
+function toChatMessage(m: ApiMessage): ChatMessage {
+  return {
+    id: String(m.id),
+    role: m.role,
+    content: m.content,
+    createdAt: new Date(m.createdAt).getTime(),
+  };
+}
 
-  // 1) 先把用户消息放进数组 → 界面立刻显示（不用等后端）
+/**启动时恢复最近一个会话的历史（刷新页面不丢对话） */
+onMounted(async () => {
+  try {
+    const conversations = await listConversations();
+    const latest = conversations[0];
+    if (!latest) return;
+    conversationId.value = latest.id;
+    const history = await listMessages(latest.id);
+    messages.value = history.map(toChatMessage);
+    scrollToBottom();
+  } catch (e) {
+    //数据库还没准备好或后端没起，静默即可，用户仍可以开始新对话
+    console.warn("加载历史失败", e);
+  }
+});
+
+async function handleSend(text: string) {
+  if (loading.value) return;
   messages.value.push({
-    id: nextId(),
+    id: `tmp-${Date.now()}`,
     role: "user",
     content: text,
     createdAt: Date.now(),
   });
   scrollToBottom();
-
   loading.value = true;
 
   try {
-    // 2) 调后端（await 会等 Promise 完成）
-    const answer = await chat(text);
+    const result = await chat(text, conversationId.value);
+    conversationId.value = result.conversationId;
     messages.value.push({
-      id: nextId(),
+      id: `ai-${Date.now()}`,
       role: "ai",
-      content: answer,
+      content: result.answer,
       createdAt: Date.now(),
     });
   } catch (e) {
-    // 3) 失败也作为一条"AI 消息"插入，error:true 让它显示成红色
+    //失败也变成一条消息，用户能看见
     messages.value.push({
-      id: nextId(),
+      id: `err-${Date.now()}`,
       role: "ai",
       content: e instanceof Error ? e.message : "未知错误",
       createdAt: Date.now(),
       error: true,
     });
   } finally {
-    // 4) 无论成功失败都要复位 loading
     loading.value = false;
     scrollToBottom();
   }
 }
 
-/** 清空对话（保留欢迎语） */
+/**清空=开一个新对话（旧会话仍在数据库里 */
 function clearChat() {
-  messages.value = [welcomeMessage()];
+  messages.value = [];
+  conversationId.value = null;
 }
 </script>
 

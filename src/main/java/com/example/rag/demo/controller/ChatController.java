@@ -1,6 +1,7 @@
 package com.example.rag.demo.controller;
 
 import com.example.rag.demo.common.Result;
+import com.example.rag.demo.dto.ChatAnswer;
 import com.example.rag.demo.dto.ChatRequest;
 import com.example.rag.demo.service.ChatService;
 import jakarta.validation.Valid;
@@ -30,7 +31,7 @@ public class ChatController {
      * @Valid：触发ChatRequest里的@NotBlank/@Size校验，失败会抛给全局处理器 用POST的原因：长文本不受URL长度限制，也不会出现访问日志/浏览器历史里
      */
     @PostMapping("/api/chat")
-    public Result<String> chat(@Valid @RequestBody ChatRequest request) {
-        return Result.ok(chatService.chat(request.message()));
+    public Result<ChatAnswer> chat(@Valid @RequestBody ChatRequest request) {
+        return Result.ok(chatService.ask(request));
     }
 }
