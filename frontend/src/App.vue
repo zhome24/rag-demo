@@ -2,9 +2,16 @@
 import { computed, nextTick, ref, onMounted } from "vue";
 import ChatInput from "./components/ChatInput.vue";
 import MessageBubble from "./components/MessageBubble.vue";
-import { chat, listConversations, listMessages } from "./api/chat";
+import {
+  chat,
+  listConversations,
+  listMessages,
+  deleteConversation,
+  createConversation,
+} from "./api/chat";
 import type { ChatMessage } from "./types/chat";
-import type { ApiMessage } from "./api/chat";
+import type { ApiMessage, Conversation } from "./api/chat";
+import ConversationSidebar from "./components/ConversationSidebar.vue";
 
 const messages = ref<ChatMessage[]>([]);
 const loading = ref(false);
@@ -12,6 +19,57 @@ const loading = ref(false);
 const conversationId = ref<number | null>(null);
 const isEmpty = computed(() => messages.value.length === 0);
 const listRef = ref<HTMLElement | null>(null);
+const conversations = ref<Conversation[]>([]);
+
+/**拉会话列表（新建/发送/删除后都要刷新） */
+async function loadConversaions() {
+  try {
+    conversations.value = await listConversations();
+  } catch (e) {
+    console.warn("加载会话列表失败", e);
+  }
+}
+
+/**打开某个会话：清空当前消息，拉他的历史 */
+async function selectConversation(id: number) {
+  if (id === conversationId.value) return;
+  conversationId.value = id;
+  try {
+    const history = await listMessages(id);
+    messages.value = history.map(toChatMessage);
+    scrollToBottom();
+  } catch (e) {
+    messages.value = [];
+    console.warn("加载历史失败", e);
+  }
+}
+
+/**新建：后端建一条空会话，然后切换过去 */
+async function newConversation() {
+  try {
+    const conv = await createConversation();
+    await loadConversaions();
+    conversationId.value = conv.id;
+    messages.value = [];
+  } catch (e) {
+    console.warn("新建会话失败", e);
+  }
+}
+
+/**删除：后端删除，再刷新列表；如果删的是当前会话，回到空状态 */
+async function removeConversation(id: number) {
+  try {
+    await deleteConversation(id);
+    await loadConversaions();
+    if (conversationId.value === id) {
+      conversationId.value = null;
+      messages.value = [];
+    }
+  } catch (e) {
+    console.warn("删除会话失败", e);
+  }
+}
+
 function scrollToBottom() {
   nextTick(() => {
     const el = listRef.value;
@@ -29,19 +87,12 @@ function toChatMessage(m: ApiMessage): ChatMessage {
   };
 }
 
-/**启动时恢复最近一个会话的历史（刷新页面不丢对话） */
+/**启动：拉列表+打开最近一个会话 */
 onMounted(async () => {
-  try {
-    const conversations = await listConversations();
-    const latest = conversations[0];
-    if (!latest) return;
-    conversationId.value = latest.id;
-    const history = await listMessages(latest.id);
-    messages.value = history.map(toChatMessage);
-    scrollToBottom();
-  } catch (e) {
-    //数据库还没准备好或后端没起，静默即可，用户仍可以开始新对话
-    console.warn("加载历史失败", e);
+  await loadConversaions();
+  const latest = conversations.value[0];
+  if (latest) {
+    await selectConversation(latest.id);
   }
 });
 
@@ -65,6 +116,7 @@ async function handleSend(text: string) {
       content: result.answer,
       createdAt: Date.now(),
     });
+    await loadConversaions();
   } catch (e) {
     //失败也变成一条消息，用户能看见
     messages.value.push({
@@ -89,33 +141,33 @@ function clearChat() {
 
 <template>
   <div class="app">
-    <!-- 顶部栏 -->
-    <header class="header">
-      <div class="title">
+    <!--左侧导航-->
+    <ConversationSidebar
+      :conversations="conversations"
+      :active-id="conversationId"
+      @select="selectConversation"
+      @create="newConversation"
+      @remove="removeConversation"
+    />
+    <!-- 右侧聊天区-->
+    <div class="chat">
+      <header class="header">
         <h1>知识库助手</h1>
         <span class="subtitle">RAG · Qwen Max</span>
-      </div>
-      <button class="ghost" :disabled="isEmpty" @click="clearChat">
-        清空会话
-      </button>
-    </header>
+      </header>
 
-    <!-- 消息列表 -->
-    <main ref="listRef" class="list">
-      <!-- :key 用 message.id，不要用 index：
-           index 在插入/删除时会变，Vue 会复用错元素，导致状态错乱 -->
-      <MessageBubble v-for="msg in messages" :key="msg.id" :message="msg" />
-      <!-- 思考中动画：只在请求进行时出现 -->
-      <div v-if="loading" class="typing">
-        <div class="avatar">AI</div>
-        <div class="dots"><span></span><span></span><span></span></div>
-      </div>
-    </main>
+      <main ref="listRef" class="list">
+        <MessageBubble v-for="msg in messages" :key="msg.id" :message="msg" />
+        <div v-if="loading" class="typing">
+          <div class="avatar">AI</div>
+          <div class="dots"><span></span><span></span><span></span></div>
+        </div>
+      </main>
 
-    <!-- 输入区 -->
-    <footer>
-      <ChatInput :disabled="loading" @send="handleSend" />
-    </footer>
+      <footer>
+        <ChatInput :disabled="loading" @send="handleSend" />
+      </footer>
+    </div>
   </div>
 </template>
 
@@ -123,9 +175,14 @@ function clearChat() {
 .app {
   height: 100vh; /*占满视口高度*/
   display: flex; /*三段式布局：头/列表/输入*/
-  flex-direction: column;
-  background: #f6f8fa;
 }
+.chat {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .header {
   display: flex;
   align-items: center;
@@ -160,10 +217,6 @@ function clearChat() {
   flex: 1;
   overflow-y: auto;
   padding: 20px 16px;
-  /**消息内容最大宽度，避免超宽屏一行太长 */
-  max-width: 860px;
-  width: 100%;
-  margin: 0 auto;
 }
 .typing {
   display: flex;

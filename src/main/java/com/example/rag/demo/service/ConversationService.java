@@ -7,6 +7,7 @@ import com.example.rag.demo.entity.Message;
 import com.example.rag.demo.mapper.ConversationMapper;
 import com.example.rag.demo.mapper.MessageMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -77,6 +78,41 @@ public class ConversationService {
         Conversation c=new Conversation();
         c.setId(conversationId);
         c.setUpdatedAt(LocalDateTime.now());
+        conversationMapper.updateById(c);
+    }
+
+    /**
+     * 删除会话及其所有消息
+     *
+     * @Transactional:消息删除和会话删除妖要么都成功、要么都回滚，否则会留下“孤儿消息”
+     */
+    @Transactional
+    public void delete(Long conversationId) {
+        mustGet(conversationId);
+        messageMapper.delete(
+                new LambdaQueryWrapper<Message>()
+                        .eq(Message::getConversationId, conversationId)
+        );
+        conversationMapper.deleteById(conversationId);
+    }
+
+    /**
+     * 该会话已有多少条消息，用来判断“是不是第一次提问”
+     */
+    public long countMessages(Long conversationId) {
+        return messageMapper.selectCount(
+                new LambdaQueryWrapper<Message>()
+                        .eq(Message::getConversationId, conversationId)
+        );
+    }
+
+    /**
+     * 只更新标题（updateById只改非null字段，不会动别的列）
+     */
+    public void updateTitle(Long conversationId, String title) {
+        Conversation c = new Conversation();
+        c.setId(conversationId);
+        c.setTitle(title);
         conversationMapper.updateById(c);
     }
 

@@ -41,4 +41,10 @@ public class ConversationController {
     public Result<List<Message>> message(@PathVariable Long id){
         return Result.ok(conversationService.history(id));
     }
+
+    @DeleteMapping("/{id}")
+    public Result<Void> delete(@PathVariable Long id) {
+        conversationService.delete(id);
+        return Result.ok(null);
+    }
 }

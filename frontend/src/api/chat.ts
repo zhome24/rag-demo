@@ -52,3 +52,11 @@ export function createConversation(title?: string) {
     data: { title },
   });
 }
+
+/**删除会话（连同消息） */
+export function deleteConversation(conversationId: number) {
+  return request<void>({
+    url: `/conversations/${conversationId}`,
+    method: "delete",
+  });
+}

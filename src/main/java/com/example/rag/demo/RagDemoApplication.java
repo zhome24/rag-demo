@@ -12,7 +12,5 @@ public class RagDemoApplication {
     public static void main(String[] args) {
         System.out.println("工作目录user.dir=" + System.getProperty("user.dir"));
         SpringApplication.run(RagDemoApplication.class, args);
-        System.out.println("file.encoding="+System.getProperty("file.encoding"));
-        System.out.println("sun.stdout.encoding="+System.getProperty("sun.stdout.encoding"));
-    }
+  }
 }

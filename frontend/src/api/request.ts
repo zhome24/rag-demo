@@ -81,6 +81,8 @@ service.interceptors.response.use(
       message = "请求方法不支持";
     } else if (status === 415) {
       message = "Content-Type 不被支持";
+    } else if (status === 429) {
+      message = serverMessage || "提问频繁,请稍后再试";
     } else if (status === 500) {
       message = "服务器内部错误，请查看后端日志";
     } else if (status === 502) {

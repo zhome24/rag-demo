@@ -36,6 +36,9 @@ public class ChatService {
         Conversation conversation=request.conversationId()==null
                 ? conversationService.create(titleFrom(request.message())) :
                 conversationService.mustGet(request.conversationId());
+        if (conversation.getId() != null && conversationService.countMessages(conversation.getId())== 0) {
+            conversationService.updateTitle(conversation.getId(),titleFrom(request.message()));
+        }
         //2.先把问题回答落库（即使后面模型失败，问题也不会丢）
         conversationService.append(conversation.getId(),"user", request.message());
         //3.调模型（网络+几十秒，绝不能放在事务里）

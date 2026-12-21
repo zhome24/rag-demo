@@ -28,15 +28,23 @@ public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     // ============ 一、业务异常 ============
+
     /**
-     * 业务异常 → HTTP 400，把 message 原样告诉用户
+     * 业务异常 →按code映射HTTP状态码：
+     * 404->NOT_FOUND
+     * 429->TOO_MANY-REQUESTS
+     * 其他->BAD_REQUEST
+     * 这样前端和监控看到的状态码才有意义（429能单独做告警/重试策略）
      */
     @ExceptionHandler(BizException.class)
     public ResponseEntity<Result<Void>> handleBiz(BizException e) {
-        //业务异常是“预期内”的，用warn不要用error，避免误报警
-        log.warn("业务异常：code={},message={}", e.getCode(), e.getMessage());
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(Result.fail(e.getCode(), e.getMessage()));
+        HttpStatus status= switch (e.getCode()) {
+            case 404->HttpStatus.NOT_FOUND;
+            case 429->HttpStatus.TOO_MANY_REQUESTS;
+            default -> HttpStatus.BAD_REQUEST;
+        };
+        log.warn("业务异常：code={},message={}",e.getCode(),e.getMessage());
+        return ResponseEntity.status(status).body(Result.fail(e.getCode(), e.getMessage()));
     }
 
     // ============ 二、请求本身有问题（4xx，属于调用方的错） ============
