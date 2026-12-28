@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, onMounted } from "vue";
+import { computed, nextTick, ref, onMounted, reactive } from "vue";
 import ChatInput from "./components/ChatInput.vue";
 import MessageBubble from "./components/MessageBubble.vue";
 import {
@@ -8,6 +8,7 @@ import {
   listMessages,
   deleteConversation,
   createConversation,
+  streamChat,
 } from "./api/chat";
 import type { ChatMessage } from "./types/chat";
 import type { ApiMessage, Conversation } from "./api/chat";
@@ -20,6 +21,9 @@ const conversationId = ref<number | null>(null);
 const isEmpty = computed(() => messages.value.length === 0);
 const listRef = ref<HTMLElement | null>(null);
 const conversations = ref<Conversation[]>([]);
+
+/**是否已经开始收到第一个字（用来控制“三点动画”何时小时） */
+const streaming = ref(false);
 
 /**拉会话列表（新建/发送/删除后都要刷新） */
 async function loadConversaions() {
@@ -98,36 +102,50 @@ onMounted(async () => {
 
 async function handleSend(text: string) {
   if (loading.value) return;
+  streaming.value = false;
+  //1.用户消息
   messages.value.push({
-    id: `tmp-${Date.now()}`,
+    id: `u-${Date.now()}`,
     role: "user",
     content: text,
     createdAt: Date.now(),
   });
   scrollToBottom();
+
+  //2.先放一个空的AI气泡，后面往里追加
+  //注意：拿到对象引用，后续改成它的content,Vue会自动更新视图
+  const aiMessage = reactive<ChatMessage>({
+    id: `a-${Date.now()}`,
+    role: "ai",
+    content: "",
+    createdAt: Date.now(),
+  });
+  messages.value.push(aiMessage);
+  scrollToBottom();
   loading.value = true;
 
   try {
-    const result = await chat(text, conversationId.value);
-    conversationId.value = result.conversationId;
-    messages.value.push({
-      id: `ai-${Date.now()}`,
-      role: "ai",
-      content: result.answer,
-      createdAt: Date.now(),
+    await streamChat(text, conversationId.value, {
+      onMeta: (id) => {
+        conversationId.value = id;
+      },
+      onDelta: (chunk) => {
+        streaming.value = true;
+        aiMessage.content += chunk;
+        scrollToBottom();
+      },
+      onError: (msg) => {
+        aiMessage.content = msg;
+        aiMessage.error = true;
+      },
     });
-    await loadConversaions();
+    await loadConversaions(); //新会话/标题变化同步到侧边栏
   } catch (e) {
-    //失败也变成一条消息，用户能看见
-    messages.value.push({
-      id: `err-${Date.now()}`,
-      role: "ai",
-      content: e instanceof Error ? e.message : "未知错误",
-      createdAt: Date.now(),
-      error: true,
-    });
+    aiMessage.content = e instanceof Error ? e.message : "未知错误";
+    aiMessage.error = true;
   } finally {
     loading.value = false;
+    streaming.value = false;
     scrollToBottom();
   }
 }
@@ -157,8 +175,13 @@ function clearChat() {
       </header>
 
       <main ref="listRef" class="list">
-        <MessageBubble v-for="msg in messages" :key="msg.id" :message="msg" />
-        <div v-if="loading" class="typing">
+        <template v-for="msg in messages" :key="msg.id">
+          <MessageBubble
+            v-if="msg.role === 'user' || msg.content"
+            :message="msg"
+          />
+        </template>
+        <div v-if="loading && !streaming" class="typing">
           <div class="avatar">AI</div>
           <div class="dots"><span></span><span></span><span></span></div>
         </div>
@@ -187,7 +210,7 @@ function clearChat() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 20px;
+  padding: 0px 20px;
   border-bottom: 1px solid #7399c0;
   background: #fff;
 }

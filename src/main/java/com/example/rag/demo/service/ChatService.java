@@ -4,11 +4,15 @@ import com.example.rag.demo.common.BizException;
 import com.example.rag.demo.dto.ChatAnswer;
 import com.example.rag.demo.dto.ChatRequest;
 import com.example.rag.demo.entity.Conversation;
+import org.apache.tomcat.websocket.WsRemoteEndpointAsync;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.beanvalidation.SpringValidatorAdapter;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
  * 聊天服务：只负责"把问题发给模型、拿回答案、处理 AI 层的失败"。
@@ -22,12 +26,74 @@ import org.springframework.validation.beanvalidation.SpringValidatorAdapter;
 public class ChatService {
     private static final Logger log = LoggerFactory.getLogger(ChatService.class);
     private final ChatClient chatClient;
-    public final ConversationService conversationService;
+    private final ConversationService conversationService;
+    private final ObjectMapper objectMapper;
 
-    public ChatService(ChatClient chatClient,ConversationService
-            conversationService) {
+    public ChatService(ChatClient chatClient, ConversationService conversationService, ObjectMapper objectMapper) {
         this.chatClient = chatClient;
-        this.conversationService=conversationService;
+        this.conversationService = conversationService;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 流式回答
+     * 和ask()的区别只在“模型那段”：原来call()等完整结果
+     * 现在stream()拿到的是一串片段（Flux<String<），来一个推一个
+     * 落库策略：
+     * 用户问题先落库（模型失败也不会丢）
+     * 回答边收变拼接，结束时一次性落库（避免每个判断写一次数据库）
+     */
+    public void streamAsk(ChatRequest request, SseEmitter emitter) {
+        //1.建/去会话
+        Conversation conversation=request.conversationId()==null
+                ? conversationService.create(titleFrom(request.message()))
+                : conversationService.mustGet(request.conversationId());
+        //2.用户问题落库
+        conversationService.append(conversation.getId(), "user", request.message());
+        //3.先把会话id告诉前端（前端要靠它继续追问）
+        sendEvent(emitter, "meta", java.util.Map.of("conversationId", conversation.getId()));
+        StringBuilder collected = new StringBuilder();
+        //4.订阅流：onNext推片段/onError推错误/onComplete收尾
+        chatClient.prompt()
+                .user(request.message())
+                .stream() //<-关键：stream()返回Flux<String>
+                .content() //只要文本增量
+                .subscribe(
+                        chunk -> {
+                            collected.append(chunk);
+                            sendEvent(emitter, "delta", java.util.Map.of("text", chunk));
+                        },
+                        error -> {
+                            log.error("流式调用失败", error);
+                            sendEvent(emitter, "error",
+                                    java.util.Map.of("message", "模型调用失败，请稍后重试"));
+                        },
+                        () -> {
+                            saveAnswer(conversation.getId(), collected);
+                            sendEvent(emitter, "done", java.util.Map.of());
+                            emitter.complete();
+                        }
+                );
+    }
+
+    /**把事件写成SSE帧；客户端断开时别抛异常炸线程*/
+    private void sendEvent(SseEmitter emitter,String event,Object payload){
+        try {
+            String json = objectMapper.writeValueAsString(payload);
+            emitter.send(SseEmitter.event().name(event).data(json));
+        } catch (Exception e) {
+            //用户关页面/网络断了会走到这里，属于正常情况
+            log.debug("SSE 推送失败（客户端可能已断开:{}",e.getMessage());
+        }
+    }
+
+    /**
+     * 非空才落库，避免存一条空回答
+     */
+    private void saveAnswer(Long conversationId, StringBuilder answer) {
+        if (answer.length() > 0) {
+            conversationService.append(conversationId, "ai", answer.toString());
+        }
     }
 
     /**一次回答：建/取会话->存问题->调模型->存回答*/
